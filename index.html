@@ -61,6 +61,16 @@ input[type=range]{accent-color:var(--acc);width:100%}
 .file span{display:block;text-align:center;padding:8px 12px;border:1px dashed var(--line);border-radius:8px;color:var(--acc);font-weight:600;cursor:pointer}
 .hint{margin:0;font-size:13px;color:var(--mute)}
 kbd{font:600 12px ui-monospace,Menlo,Consolas,monospace;padding:1px 5px;border-radius:4px;background:var(--chip);color:var(--ink)}
+details.req{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13px;color:var(--mute)}
+details.req summary{cursor:pointer;font-weight:600;color:var(--ink);font-size:14px}
+details.req .tier{margin-top:12px;padding:10px;border:1px solid var(--line);border-radius:8px}
+details.req .tier.rec{border-color:var(--acc)}
+details.req h3{margin:0 0 8px;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink)}
+details.req h3 span{font-weight:400;text-transform:none;letter-spacing:0;color:var(--mute);margin-left:6px}
+details.req dl{margin:0;display:grid;grid-template-columns:64px 1fr;gap:5px 10px}
+details.req dt{font-weight:600;color:var(--ink)}
+details.req dd{margin:0}
+details.req .note{margin:10px 0 0;font-size:12px}
 @media(max-width:720px){
   main{grid-template-columns:1fr;grid-template-rows:50dvh 1fr}
   .stage{order:-1}
@@ -96,7 +106,7 @@ kbd{font:600 12px ui-monospace,Menlo,Consolas,monospace;padding:1px 5px;border-r
   <section style="display:flex;flex-direction:column;gap:12px">
     <h2>Settings</h2>
     <label class="field">Search width (higher is slower, finds more)
-      <select id="bw"><option value="8">8 · fastest</option><option value="32">32</option><option value="100" selected>100 · balanced</option><option value="500">500 · thorough</option></select>
+      <select id="bw"><option value="8">8 · fastest</option><option value="32">32</option><option value="100">100 · balanced</option><option value="500" selected>500 · thorough</option></select>
     </label>
     <label class="field"><span class="top">Animation speed <output id="spdv">1×</output></span>
       <input id="spd" type="range" min=".25" max="5" step=".25" value="1">
@@ -107,6 +117,33 @@ kbd{font:600 12px ui-monospace,Menlo,Consolas,monospace;padding:1px 5px;border-r
     <div class="row"><button id="mload" class="ghost">Load from URL</button><label class="file" style="flex:1"><input id="file" type="file" multiple accept=".onnx,.data"><span>Upload files…</span></label></div>
     <p class="hint" style="margin-top:-4px">Paste a link to <b>cube_model.onnx</b> or its folder; <b>.onnx.data</b> is fetched from the same place. Or upload both files.</p>
   </section>
+
+  <details class="req" id="req">
+    <summary>System requirements</summary>
+    <div class="tier">
+      <h3>Minimum <span>CPU mode, slower</span></h3>
+      <dl>
+        <dt>OS</dt><dd>Any with a current browser</dd>
+        <dt>Browser</dt><dd>Chrome, Edge, Firefox or Safari</dd>
+        <dt>CPU</dt><dd>Any 64-bit dual-core</dd>
+        <dt>GPU</dt><dd>Not required</dd>
+        <dt>RAM</dt><dd>4 GB</dd>
+        <dt>Network</dt><dd>Internet on first visit (~19 MB model)</dd>
+      </dl>
+    </div>
+    <div class="tier rec">
+      <h3>Recommended <span>WebGPU, fast</span></h3>
+      <dl>
+        <dt>OS</dt><dd>Windows 10/11, macOS, ChromeOS, Android 12+</dd>
+        <dt>Browser</dt><dd>Chrome or Edge 113+, Safari 26+, Firefox 141+ (Windows)</dd>
+        <dt>CPU</dt><dd>Any quad-core from the last ~8 years</dd>
+        <dt>GPU</dt><dd>Direct3D 12, Metal or Vulkan capable (about 2015+). Integrated is fine</dd>
+        <dt>RAM</dt><dd>8 GB</dd>
+        <dt>Check</dt><dd>chrome://gpu → WebGPU: Hardware accelerated</dd>
+      </dl>
+    </div>
+    <p class="note">Estimates, not formally benchmarked.</p>
+  </details>
 
   <p class="hint">Keys <kbd>U</kbd> <kbd>D</kbd> <kbd>R</kbd> <kbd>L</kbd> <kbd>F</kbd> <kbd>B</kbd> turn a face; hold <kbd>Shift</kbd> for the inverse. Drag to orbit, scroll or pinch to zoom, double-click to reset the view.</p>
 </aside>
@@ -262,8 +299,9 @@ async function autoload(){
     badge('bModel','Model: not loaded','bad');
     say('Could not load <b>'+MODEL_URL+'</b> from this page ('+why+'). File names are case-sensitive and the file must sit in the same folder as index.html. Or paste a link / upload the files below.');return;
   }
-  try{await loadModel(new Uint8Array(await a.arrayBuffer()),b.ok?new Uint8Array(await b.arrayBuffer()):undefined);}
-  catch(e){badge('bModel','Model: failed','bad');say('The model was found but could not be loaded: '+e.message+(b.ok?'':' Note: <b>'+DATA_URL+'</b> returned HTTP '+b.status+' at '+b.url+'.'));}
+  const ob=new Uint8Array(await a.arrayBuffer());
+  try{await loadModel(ob,b.ok?new Uint8Array(await b.arrayBuffer()):undefined);}
+  catch(e){badge('bModel','Model: failed','bad');say('The model was found but could not be loaded: '+e.message+' [cube_model.onnx served: '+ob.length.toLocaleString()+' bytes'+(ob.length<100000?'; a single-file model should be about 19,500,000, so this is probably the old small version that needs the .data file':'')+']'+(b.ok?'':' Note: <b>'+DATA_URL+'</b> returned HTTP '+b.status+' at '+b.url+'.'));}
 }
 
 /* ===== App state ===== */
@@ -342,7 +380,12 @@ struct V{@builtin(position) p:vec4f,@location(0) n:vec3f,@location(1) c:vec3f};
 function fail(title,msg){$('errT').textContent=title;$('errM').textContent=msg;$('err').classList.add('on');badge('bRen','Display: unavailable','bad');say('<b>'+title+'</b>');}
 async function initGPU(){
   if(!navigator.gpu)throw new Error('WebGPU is not available in this browser.');
-  const ad=await navigator.gpu.requestAdapter();if(!ad)throw new Error('No WebGPU adapter found.');
+  let ad=null;
+  for(const o of [{},{powerPreference:'high-performance'},{powerPreference:'low-power'},{forceFallbackAdapter:true}]){
+    try{ad=await navigator.gpu.requestAdapter(o);}catch(e){}
+    if(ad){try{if(o.powerPreference)ort.env.webgpu.powerPreference=o.powerPreference;}catch(e){}break;}
+  }
+  if(!ad)throw new Error('No WebGPU adapter found.');
   dev=await ad.requestDevice();dev.lost.then(i=>fail('Graphics device lost',i.message||'Reload the page to continue.'));
   ctx=cv.getContext('webgpu');if(!ctx)throw new Error('Could not create a WebGPU canvas.');fmt=navigator.gpu.getPreferredCanvasFormat();
   ctx.configure({device:dev,format:fmt,alphaMode:'premultiplied'});
@@ -482,7 +525,7 @@ ui();
 function start(){new ResizeObserver(()=>dirty=true).observe(cv);requestAnimationFrame(frame);autoload();}
 initGPU().then(()=>{badge('bRen','Display: WebGPU','ok');start();})
   .catch(e=>{
-    console.warn('WebGPU unavailable, using CPU renderer:',e);
+    console.warn('WebGPU unavailable, using CPU renderer:',e);$('req').open=true;
     try{initCPU();start();}
     catch(e2){fail('Cannot draw the cube',e.message+' '+e2.message);autoload();}
   });
