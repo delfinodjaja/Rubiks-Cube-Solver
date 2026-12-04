@@ -11,7 +11,8 @@
 *{box-sizing:border-box}
 html,body{margin:0;height:100%}
 body{font:15px/1.45 "Avenir Next","Segoe UI",system-ui,sans-serif;color:var(--ink);background:var(--bg)}
-main{display:grid;grid-template-columns:330px 1fr;height:100dvh}
+body{display:flex;flex-direction:column;height:100dvh}
+main{display:grid;grid-template-columns:330px 1fr;flex:1;min-height:0}
 aside{background:var(--panel);border-right:1px solid var(--line);padding:20px 18px calc(20px + env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;gap:16px;overflow:auto}
 aside>*{flex-shrink:0}
 header{display:flex;flex-direction:column;gap:8px}
@@ -61,9 +62,11 @@ input[type=range]{accent-color:var(--acc);width:100%}
 .file span{display:block;text-align:center;padding:8px 12px;border:1px dashed var(--line);border-radius:8px;color:var(--acc);font-weight:600;cursor:pointer}
 .hint{margin:0;font-size:13px;color:var(--mute)}
 kbd{font:600 12px ui-monospace,Menlo,Consolas,monospace;padding:1px 5px;border-radius:4px;background:var(--chip);color:var(--ink)}
-details.req{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13px;color:var(--mute)}
+details.req{flex:none;background:var(--panel);border-bottom:1px solid var(--line);padding:8px 18px;font-size:13px;color:var(--mute);max-height:60dvh;overflow:auto}
+details.req .sub{font-weight:400;color:var(--mute);font-size:13px}
+details.req .tiers{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:4px}
 details.req summary{cursor:pointer;font-weight:600;color:var(--ink);font-size:14px}
-details.req .tier{margin-top:12px;padding:10px;border:1px solid var(--line);border-radius:8px}
+details.req .tier{margin-top:8px;padding:10px;border:1px solid var(--line);border-radius:8px}
 details.req .tier.rec{border-color:var(--acc)}
 details.req h3{margin:0 0 8px;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink)}
 details.req h3 span{font-weight:400;text-transform:none;letter-spacing:0;color:var(--mute);margin-left:6px}
@@ -72,6 +75,8 @@ details.req dt{font-weight:600;color:var(--ink)}
 details.req dd{margin:0}
 details.req .note{margin:10px 0 0;font-size:12px}
 @media(max-width:720px){
+  details.req{padding:8px 14px;max-height:45dvh}
+  details.req .tiers{grid-template-columns:1fr}
   main{grid-template-columns:1fr;grid-template-rows:50dvh 1fr}
   .stage{order:-1}
   aside{border-right:0;border-top:1px solid var(--line)}
@@ -80,6 +85,34 @@ details.req .note{margin:10px 0 0;font-size:12px}
 </style>
 </head>
 <body>
+  <details class="req" id="req">
+  <summary>System requirements <span class="sub">· may run slowly on weak phones and laptops</span></summary>
+  <div class="tiers">
+  <div class="tier">
+    <h3>Minimum <span>CPU mode, slower</span></h3>
+    <dl>
+      <dt>OS</dt><dd>Any with a current browser</dd>
+      <dt>Browser</dt><dd>Chrome, Edge, Firefox or Safari</dd>
+      <dt>CPU</dt><dd>Any 64-bit dual-core</dd>
+      <dt>GPU</dt><dd>Not required</dd>
+      <dt>RAM</dt><dd>4 GB</dd>
+      <dt>Network</dt><dd>Internet on first visit (~19 MB model)</dd>
+    </dl>
+  </div>
+  <div class="tier rec">
+    <h3>Recommended <span>WebGPU, fast</span></h3>
+    <dl>
+      <dt>OS</dt><dd>Windows 10/11, macOS, ChromeOS, Android 12+</dd>
+      <dt>Browser</dt><dd>Chrome or Edge 113+, Safari 26+, Firefox 141+ (Windows)</dd>
+      <dt>CPU</dt><dd>Any quad-core from the last ~8 years</dd>
+      <dt>GPU</dt><dd>Direct3D 12, Metal or Vulkan capable (about 2015+). Integrated is fine</dd>
+      <dt>RAM</dt><dd>8 GB</dd>
+      <dt>Check</dt><dd>chrome://gpu → WebGPU: Hardware accelerated</dd>
+    </dl>
+  </div>
+  </div>
+  <p class="note">Estimates, not formally benchmarked.</p>
+</details>
 <main>
 <aside>
   <header>
@@ -118,32 +151,7 @@ details.req .note{margin:10px 0 0;font-size:12px}
     <p class="hint" style="margin-top:-4px">Paste a link to <b>cube_model.onnx</b> or its folder; <b>.onnx.data</b> is fetched from the same place. Or upload both files.</p>
   </section>
 
-  <details class="req" id="req">
-    <summary>System requirements</summary>
-    <div class="tier">
-      <h3>Minimum <span>CPU mode, slower</span></h3>
-      <dl>
-        <dt>OS</dt><dd>Any with a current browser</dd>
-        <dt>Browser</dt><dd>Chrome, Edge, Firefox or Safari</dd>
-        <dt>CPU</dt><dd>Any 64-bit dual-core</dd>
-        <dt>GPU</dt><dd>Not required</dd>
-        <dt>RAM</dt><dd>4 GB</dd>
-        <dt>Network</dt><dd>Internet on first visit (~19 MB model)</dd>
-      </dl>
-    </div>
-    <div class="tier rec">
-      <h3>Recommended <span>WebGPU, fast</span></h3>
-      <dl>
-        <dt>OS</dt><dd>Windows 10/11, macOS, ChromeOS, Android 12+</dd>
-        <dt>Browser</dt><dd>Chrome or Edge 113+, Safari 26+, Firefox 141+ (Windows)</dd>
-        <dt>CPU</dt><dd>Any quad-core from the last ~8 years</dd>
-        <dt>GPU</dt><dd>Direct3D 12, Metal or Vulkan capable (about 2015+). Integrated is fine</dd>
-        <dt>RAM</dt><dd>8 GB</dd>
-        <dt>Check</dt><dd>chrome://gpu → WebGPU: Hardware accelerated</dd>
-      </dl>
-    </div>
-    <p class="note">Estimates, not formally benchmarked.</p>
-  </details>
+
 
   <p class="hint">Keys <kbd>U</kbd> <kbd>D</kbd> <kbd>R</kbd> <kbd>L</kbd> <kbd>F</kbd> <kbd>B</kbd> turn a face; hold <kbd>Shift</kbd> for the inverse. Drag to orbit, scroll or pinch to zoom, double-click to reset the view.</p>
 </aside>
