@@ -1,0 +1,428 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Cube solver (WebGPU)</title>
+<script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.webgpu.min.js"></script>
+<style>
+:root{--bg:#d9e0ea;--panel:#f6f8fb;--card:#ffffff;--ink:#18202c;--mute:#556174;--line:#c6cedb;--acc:#2f5bea;--accInk:#fff;--ok:#1a7f4b;--bad:#c23b3b;--chip:#e8edf5}
+@media(prefers-color-scheme:dark){:root{--bg:#121722;--panel:#1a202c;--card:#222a38;--ink:#e7ebf2;--mute:#9aa6b8;--line:#334054;--acc:#7a9bff;--accInk:#0f1623;--ok:#58c88c;--bad:#ff8a8a;--chip:#2b3445}}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{font:15px/1.45 "Avenir Next","Segoe UI",system-ui,sans-serif;color:var(--ink);background:var(--bg)}
+main{display:grid;grid-template-columns:330px 1fr;height:100dvh}
+aside{background:var(--panel);border-right:1px solid var(--line);padding:20px 18px calc(20px + env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;gap:16px;overflow:auto}
+header{display:flex;flex-direction:column;gap:8px}
+h1{font-size:22px;margin:0;letter-spacing:-.01em}
+h2{font-size:13px;font-weight:600;margin:0 0 8px;color:var(--mute)}
+.badges{display:flex;gap:6px;flex-wrap:wrap}
+.badge{font-size:12px;padding:2px 9px;border-radius:99px;background:var(--chip);color:var(--mute);display:inline-flex;align-items:center;gap:6px}
+.badge::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--mute)}
+.badge.ok{color:var(--ink)}.badge.ok::before{background:var(--ok)}
+.badge.bad{color:var(--ink)}.badge.bad::before{background:var(--bad)}
+.stage{position:relative;min-width:0;min-height:0;background:radial-gradient(ellipse at 50% 40%,var(--panel),var(--bg) 75%)}
+canvas{width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+canvas:active{cursor:grabbing}
+.stagebtn{position:absolute;top:12px;right:12px;flex:none;padding:6px 12px;font-size:13px;background:var(--panel);color:var(--ink);border-color:var(--line)}
+.err{position:absolute;inset:0;display:none;place-items:center;padding:24px;text-align:center;background:var(--bg)}
+.err.on{display:grid}
+.err div{max-width:36ch}
+.err strong{display:block;font-size:17px;margin-bottom:6px}
+.err p{margin:0;color:var(--mute)}
+.status{margin:0;padding:10px 12px;min-height:3.4em;border-radius:10px;background:var(--card);border:1px solid var(--line);color:var(--mute)}
+.status b{color:var(--ink);font-weight:600}
+.plan{display:none;flex-wrap:wrap;gap:4px;max-height:96px;overflow:auto;padding:2px}
+.plan.on{display:flex}
+.plan span{font:600 12px/1 ui-monospace,Menlo,Consolas,monospace;padding:5px 6px;border-radius:6px;background:var(--chip);color:var(--ink)}
+.plan .done{opacity:.4}
+.plan .now{background:var(--acc);color:var(--accInk)}
+.row{display:flex;gap:8px}
+button{font:inherit;font-weight:600;padding:9px 14px;border-radius:8px;border:1px solid var(--acc);background:var(--acc);color:var(--accInk);cursor:pointer;flex:1;transition:filter .12s,transform .06s}
+button:hover:not(:disabled){filter:brightness(1.08)}
+button:active:not(:disabled){transform:translateY(1px)}
+button.ghost{background:transparent;color:var(--acc)}
+button.stop{background:var(--bad);border-color:var(--bad);color:#fff}
+button:disabled{opacity:.45;cursor:not-allowed}
+button:focus-visible,input:focus-visible,select:focus-visible,.file:focus-within{outline:2px solid var(--acc);outline-offset:2px}
+.field{display:flex;flex-direction:column;gap:5px;color:var(--mute);font-size:13px}
+.field .top{display:flex;justify-content:space-between}
+.field output{color:var(--ink);font-variant-numeric:tabular-nums}
+input[type=number],select{font:inherit;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);min-width:0}
+input[type=number]{width:84px}
+input[type=range]{accent-color:var(--acc);width:100%}
+.pad{display:grid;grid-template-columns:repeat(6,1fr);gap:6px}
+.pad button{padding:8px 0;background:var(--card);color:var(--ink);border-color:var(--line);font-family:ui-monospace,Menlo,Consolas,monospace}
+.file{display:block}
+.file input{position:absolute;opacity:0;width:1px;height:1px}
+.file span{display:block;text-align:center;padding:8px 12px;border:1px dashed var(--line);border-radius:8px;color:var(--acc);font-weight:600;cursor:pointer}
+.hint{margin:0;font-size:13px;color:var(--mute)}
+kbd{font:600 12px ui-monospace,Menlo,Consolas,monospace;padding:1px 5px;border-radius:4px;background:var(--chip);color:var(--ink)}
+@media(max-width:720px){
+  main{grid-template-columns:1fr;grid-template-rows:50dvh 1fr}
+  .stage{order:-1}
+  aside{border-right:0;border-top:1px solid var(--line)}
+}
+@media(prefers-reduced-motion:reduce){button{transition:none}}
+</style>
+</head>
+<body>
+<main>
+<aside>
+  <header>
+    <h1>Cube solver</h1>
+    <div class="badges"><span class="badge" id="bModel">Model: loading</span><span class="badge" id="bBe">Inference: none</span><span class="badge" id="bRen">Display: starting</span></div>
+  </header>
+  <p class="status" id="st" role="status" aria-live="polite">Starting…</p>
+  <div class="plan" id="plan" aria-label="Solution moves"></div>
+  <div class="row"><button id="solve" disabled>Solve</button><button id="reset" class="ghost">Reset cube</button></div>
+
+  <section>
+    <h2>Scramble</h2>
+    <div class="row">
+      <label class="field" style="flex:none"><span class="top">Moves</span><input id="depth" type="number" min="1" max="40" value="14" inputmode="numeric"></label>
+      <button id="scr" class="ghost" style="align-self:flex-end">Scramble</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>Turn a face</h2>
+    <div class="pad" id="pad"></div>
+  </section>
+
+  <section style="display:flex;flex-direction:column;gap:12px">
+    <h2>Settings</h2>
+    <label class="field">Search width (higher is slower, finds more)
+      <select id="bw"><option value="8">8 · fastest</option><option value="32">32</option><option value="100" selected>100 · balanced</option><option value="500">500 · thorough</option></select>
+    </label>
+    <label class="field"><span class="top">Animation speed <output id="spdv">1×</output></span>
+      <input id="spd" type="range" min=".25" max="5" step=".25" value="1">
+    </label>
+    <label class="file"><input id="file" type="file" multiple accept=".onnx,.data"><span>Load model files…</span></label>
+    <p class="hint" style="margin-top:-6px">Pick <b>cube_model.onnx</b> and <b>cube_model.onnx.data</b> together.</p>
+  </section>
+
+  <p class="hint">Keys <kbd>U</kbd> <kbd>D</kbd> <kbd>R</kbd> <kbd>L</kbd> <kbd>F</kbd> <kbd>B</kbd> turn a face; hold <kbd>Shift</kbd> for the inverse. Drag to orbit, scroll or pinch to zoom, double-click to reset the view.</p>
+</aside>
+<div class="stage">
+  <canvas id="cv" aria-label="Rubik’s cube"></canvas>
+  <button class="stagebtn ghost" id="rview">Reset view</button>
+  <div class="err" id="err"><div><strong id="errT">WebGPU unavailable</strong><p id="errM"></p></div></div>
+</div>
+</main>
+
+<script>
+/* ===== Settings: keep these identical to the C++ / training code ===== */
+// Must match Rubik::actionNames() order exactly (index = network output index).
+const ACTIONS = ["U","D","R","L","F","B","U'","D'","R'","L'","F'","B'"];
+// +1 or -1: physical turn direction of a plain move (e.g. "U"). If a depth-6 scramble
+// is not solved by beam 100, flip this sign.
+const CW = -1;
+const MODEL_URL = "cube_model.onnx", DATA_URL = "cube_model.onnx.data";
+const MAX_STEPS = 100, SEARCH_CAP = 40, PLAY_ON_FAIL = 8;
+
+/* ===== Cube model (same piece/slot/orientation conventions as main.cpp) ===== */
+const FN=[[0,1,0],[1,0,0],[0,0,1],[0,-1,0],[-1,0,0],[0,0,-1]]; // U R F D L B
+const COL=[[.96,.96,.93],[.78,.13,.17],[.12,.62,.33],[.95,.76,.19],[.94,.48,.11],[.15,.39,.79]];
+const BODY=[.1,.11,.14];
+const CF=[[0,1,2],[0,2,4],[0,4,5],[0,5,1],[3,2,1],[3,4,2],[3,5,4],[3,1,5]];
+const EF=[[0,1],[0,2],[0,4],[0,5],[3,1],[3,2],[3,4],[3,5],[2,1],[2,4],[5,4],[5,1]];
+const add=(a,b)=>[a[0]+b[0],a[1]+b[1],a[2]+b[2]];
+const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+const FL=[]; // facelets: corners 0..23 (slot*3+p), edges 24..47 (24+slot*2+p)
+for(const f of CF){const p=f.reduce((s,k)=>add(s,FN[k]),[0,0,0]);f.forEach(k=>FL.push({p,n:FN[k],c:k}));}
+for(const f of EF){const p=f.reduce((s,k)=>add(s,FN[k]),[0,0,0]);f.forEach(k=>FL.push({p,n:FN[k],c:k}));}
+const SOLVED=Uint8Array.from(FL.map(f=>f.c));
+const faceOf=a=>"URFDLB".indexOf(ACTIONS[a][0]);
+const sgn=a=>ACTIONS[a].endsWith("'")?-CW:CW;
+const rot90=(v,n,s)=>{const c=cross(n,v),d=dot(n,v);return[s*c[0]+n[0]*d,s*c[1]+n[1]*d,s*c[2]+n[2]*d]};
+const lk=new Map(FL.map((f,i)=>[f.p+"|"+f.n,i]));
+const PERM=ACTIONS.map((_,a)=>{ // new[dest]=old[PERM[dest]]
+  const n=FN[faceOf(a)],s=sgn(a),P=new Uint8Array(48);
+  FL.forEach((f,j)=>{const m=dot(f.p,n)>.5;P[lk.get((m?rot90(f.p,n,s):f.p)+"|"+(m?rot90(f.n,n,s):f.n))]=j;});
+  return P;});
+const apply=(st,a)=>{const P=PERM[a],o=new Uint8Array(48);for(let i=0;i<48;i++)o[i]=st[P[i]];return o};
+const isSolved=st=>{for(let i=0;i<48;i++)if(st[i]!==SOLVED[i])return false;return true};
+const key=st=>String.fromCharCode.apply(null,st);
+const CT=[],ET=[]; // sticker colours -> [piece id, orientation]
+CF.forEach((f,id)=>{for(let o=0;o<3;o++){const c=[0,1,2].map(p=>f[(p-o+3)%3]);CT[c[0]*36+c[1]*6+c[2]]=[id,o];}});
+EF.forEach((f,id)=>{for(let o=0;o<2;o++){const c=[0,1].map(p=>f[(p+o)%2]);ET[c[0]*6+c[1]]=[id,o];}});
+
+/* ===== Network + beam search (mirrors CubeSolverNet::beam_search) ===== */
+let sess=null;
+async function qvals(states){
+  // int64 tensors built through an Int32 view (low word = value): avoids ~20 BigInt() calls per state
+  const nb=states.length,ci=new Int32Array(nb*16),co=new Int32Array(nb*16),ei=new Int32Array(nb*24),eo=new Int32Array(nb*24),la=new Int32Array(nb*2);
+  for(let b=0;b<nb;b++){
+    const s=states[b];la[b*2]=12;
+    for(let i=0;i<8;i++){const t=CT[s[i*3]*36+s[i*3+1]*6+s[i*3+2]];ci[(b*8+i)*2]=t[0];co[(b*8+i)*2]=t[1];}
+    for(let i=0;i<12;i++){const t=ET[s[24+i*2]*6+s[25+i*2]];ei[(b*12+i)*2]=t[0];eo[(b*12+i)*2]=t[1];}
+  }
+  const T=(d,sh)=>new ort.Tensor('int64',new BigInt64Array(d.buffer),sh);
+  const out=await sess.run({corner_ids:T(ci,[nb,8]),corner_orients:T(co,[nb,8]),edge_ids:T(ei,[nb,12]),edge_orients:T(eo,[nb,12]),last_action:T(la,[nb])});
+  return await out.q_values.getData();
+}
+// states one move from solved -> the move that finishes them (a+6)%12 is the inverse of a
+const ONE=new Map();ACTIONS.forEach((_,a)=>ONE.set(key(apply(SOLVED,a)),(a+6)%12));
+async function beam(start,W,cap,seed){
+  if(isSolved(start))return{solved:true,path:[]};
+  const closed=new Set(seed),k0=key(start);closed.add(k0);
+  const pathOf=n=>{const p=[];for(;n&&n.a>=0;n=n.par)p.push(n.a);return p.reverse()};
+  let beams=[{s:start,k:k0,par:null,a:-1}];
+  for(let step=0;;step++){
+    for(const b of beams){const a=ONE.get(b.k);if(a!==undefined)return{solved:true,path:[...pathOf(b),a]};}
+    if(step>=cap)break;
+    const q=await qvals(beams.map(b=>b.s)),idx=new Uint32Array(q.length);
+    for(let i=0;i<idx.length;i++)idx[i]=i;
+    idx.sort((i,j)=>q[j]-q[i]);
+    const nx=[]; // children are only built for candidates that are actually kept
+    for(const i of idx){
+      if(nx.length>=W)break;
+      const par=beams[i/12|0],a=i%12,ns=apply(par.s,a),k=key(ns);
+      if(closed.has(k))continue;closed.add(k);
+      nx.push({s:ns,k,par,a});
+    }
+    if(!nx.length)break;
+    beams=nx;
+  }
+  return{solved:false,path:pathOf(beams[0])};
+}
+function badge(id,txt,cls){const e=$(id);e.textContent=txt;e.className='badge '+(cls||'');}
+async function loadModel(onnx,data){
+  badge('bModel','Model: loading');$('solve').disabled=true;
+  const ext=data?[{path:DATA_URL,data}]:undefined;
+  try{sess=await ort.InferenceSession.create(onnx,{executionProviders:['webgpu'],externalData:ext});be='WebGPU';}
+  catch(e){console.warn(e);sess=await ort.InferenceSession.create(onnx,{executionProviders:['wasm'],externalData:ext});be='WASM (CPU)';}
+  badge('bModel','Model: ready','ok');badge('bBe','Inference: '+be,be==='WebGPU'?'ok':'');
+  $('solve').disabled=false;say('Model ready. Scramble the cube, then press <b>Solve</b>.');
+}
+async function autoload(){
+  let a,b;
+  try{[a,b]=await Promise.all([fetch(MODEL_URL),fetch(DATA_URL)]);if(!a.ok)throw 0;}
+  catch(e){badge('bModel','Model: not loaded','bad');say('Model not found next to this page. Use <b>Load model files…</b> below, or serve this folder over HTTP.');return;}
+  try{await loadModel(new Uint8Array(await a.arrayBuffer()),b.ok?new Uint8Array(await b.arrayBuffer()):undefined);}
+  catch(e){badge('bModel','Model: failed','bad');say('The model was found but could not be loaded: '+e.message);}
+}
+
+/* ===== App state ===== */
+const $=id=>document.getElementById(id);
+const say=h=>$('st').innerHTML=h;
+let be='',state=SOLVED.slice(),queue=[],cur=null,solving=false,searching=false,steps=0,epoch=0,dirty=true,plan=[],planDone=0;
+const visited=new Set();
+
+function renderPlan(){
+  const el=$('plan');el.classList.toggle('on',plan.length>0);
+  el.innerHTML=plan.map((a,i)=>'<span class="'+(i<planDone?'done':i===planDone?'now':'')+'">'+ACTIONS[a]+'</span>').join('');
+  const n=el.querySelector('.now');if(n)n.scrollIntoView({block:'nearest'});
+}
+function ui(){
+  const s=$('solve');s.textContent=solving?'Stop':'Solve';s.classList.toggle('stop',solving);
+  $('pad').querySelectorAll('button').forEach(b=>b.disabled=solving);
+}
+function stop(msg){solving=false;epoch++;queue.length=0;ui();if(msg)say(msg);}
+function scramble(){
+  stop();visited.clear();plan=[];planDone=0;renderPlan();
+  const n=Math.max(1,Math.min(40,+$('depth').value||14));$('depth').value=n;let last=-1;
+  for(let i=0;i<n;i++){let a;do a=Math.random()*12|0;while(faceOf(a)===last);last=faceOf(a);queue.push(a);}
+  say('Scrambling '+n+' moves…');
+}
+async function runSearch(){
+  searching=true;const my=epoch;say('Searching (width '+$('bw').value+')…');
+  visited.add(key(state));
+  let r;
+  try{r=await beam(state,+$('bw').value,SEARCH_CAP,visited);}
+  catch(e){searching=false;if(my===epoch)stop('Search failed: '+e.message);return;}
+  searching=false;if(my!==epoch||!solving)return;
+  if(r.solved){queue.push(...r.path);plan.push(...r.path);steps+=r.path.length;say('Solution found: <b>'+r.path.length+' moves</b>.');}
+  else if(!r.path.length){const a=Math.random()*12|0;queue.push(a);plan.push(a);visited.add(key(apply(state,a)));steps++;say('Boxed in, trying a random move.');}
+  else{let s=state;for(const a of r.path.slice(0,PLAY_ON_FAIL)){queue.push(a);plan.push(a);s=apply(s,a);visited.add(key(s));steps++;}say('No full solution yet. Playing the best path ('+steps+' moves so far).');}
+  renderPlan();
+}
+$('solve').onclick=()=>{
+  if(solving){stop('Stopped.');return;}
+  if(isSolved(state)){say('Already solved. Scramble the cube first.');return;}
+  solving=true;steps=0;visited.clear();plan=[];planDone=0;renderPlan();ui();
+};
+$('reset').onclick=()=>{stop();state=SOLVED.slice();cur=null;visited.clear();plan=[];planDone=0;renderPlan();dirty=meshDirty=true;say('Cube reset.');};
+$('scr').onclick=scramble;
+$('depth').onchange=()=>{$('depth').value=Math.max(1,Math.min(40,+$('depth').value||14));};
+let spdV=1;$('spd').oninput=()=>{spdV=+$('spd').value;$('spdv').textContent=spdV+'×';};
+$('file').onchange=async e=>{
+  const fs=[...e.target.files],m=fs.find(f=>f.name.endsWith('.onnx')),d=fs.find(f=>f.name.endsWith('.data'));
+  if(!m){say('Select the <b>.onnx</b> file (and its <b>.onnx.data</b> file).');return;}
+  say('Loading model…');
+  try{await loadModel(new Uint8Array(await m.arrayBuffer()),d?new Uint8Array(await d.arrayBuffer()):undefined);}
+  catch(err){badge('bModel','Model: failed','bad');say('Could not load the model: '+err.message);}
+  e.target.value='';
+};
+ACTIONS.forEach((n,a)=>{const b=document.createElement('button');b.textContent=n;b.setAttribute('aria-label','Turn '+n);b.onclick=()=>{queue.push(a);};$('pad').appendChild(b);});
+addEventListener('keydown',e=>{
+  if(/INPUT|SELECT|TEXTAREA/.test(e.target.tagName)||e.ctrlKey||e.metaKey||e.altKey||solving)return;
+  const L=e.key.toUpperCase();if(L.length!==1||!"URFDLB".includes(L))return;
+  const a=ACTIONS.indexOf(L+(e.shiftKey?"'":""));if(a>=0)queue.push(a);
+});
+
+/* ===== WebGPU renderer ===== */
+const cv=$('cv');
+let dev,ctx,fmt,pipe,vbuf,ubuf,bind,dep,msa,yaw=.8,pitch=.5,dist=9;
+const WGSL=`
+struct U{m:mat4x4f,l:vec4f,r:mat4x4f};
+@group(0) @binding(0) var<uniform> u:U;
+struct V{@builtin(position) p:vec4f,@location(0) n:vec3f,@location(1) c:vec3f};
+@vertex fn vs(@location(0) p:vec3f,@location(1) n:vec3f,@location(2) c:vec3f,@location(3) k:f32)->V{
+  var o:V;var q=p;var m=n;
+  if(k>0.5){q=(u.r*vec4f(p,1.0)).xyz;m=(u.r*vec4f(n,0.0)).xyz;}
+  o.p=u.m*vec4f(q,1.0);o.n=m;o.c=c;return o;}
+@fragment fn fs(i:V)->@location(0) vec4f{
+  let d=max(dot(normalize(i.n),u.l.xyz),0.0);return vec4f(i.c*(0.5+0.5*d),1.0);}`;
+function fail(title,msg){$('errT').textContent=title;$('errM').textContent=msg;$('err').classList.add('on');badge('bRen','Display: unavailable','bad');say('<b>'+title+'</b>');}
+async function initGPU(){
+  if(!navigator.gpu)throw new Error('WebGPU is not available in this browser.');
+  const ad=await navigator.gpu.requestAdapter();if(!ad)throw new Error('No WebGPU adapter found.');
+  dev=await ad.requestDevice();dev.lost.then(i=>fail('Graphics device lost',i.message||'Reload the page to continue.'));
+  ctx=cv.getContext('webgpu');if(!ctx)throw new Error('Could not create a WebGPU canvas.');fmt=navigator.gpu.getPreferredCanvasFormat();
+  ctx.configure({device:dev,format:fmt,alphaMode:'premultiplied'});
+  const mod=dev.createShaderModule({code:WGSL});
+  pipe=dev.createRenderPipeline({layout:'auto',
+    vertex:{module:mod,entryPoint:'vs',buffers:[{arrayStride:40,attributes:[
+      {shaderLocation:0,offset:0,format:'float32x3'},{shaderLocation:1,offset:12,format:'float32x3'},{shaderLocation:2,offset:24,format:'float32x3'},{shaderLocation:3,offset:36,format:'float32'}]}]},
+    fragment:{module:mod,entryPoint:'fs',targets:[{format:fmt}]},
+    primitive:{cullMode:'none'},depthStencil:{format:'depth24plus',depthWriteEnabled:true,depthCompare:'less'},multisample:{count:4}});
+  vbuf=dev.createBuffer({size:1400*40,usage:GPUBufferUsage.VERTEX|GPUBufferUsage.COPY_DST});
+  ubuf=dev.createBuffer({size:144,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+  bind=dev.createBindGroup({layout:pipe.getBindGroupLayout(0),entries:[{binding:0,resource:{buffer:ubuf}}]});
+}
+const DPR=()=>Math.min(devicePixelRatio||1,2);
+function fit(){
+  const d=DPR(),w=Math.max(1,cv.clientWidth*d|0),h=Math.max(1,cv.clientHeight*d|0);
+  if(dep&&w===cv.width&&h===cv.height)return;
+  cv.width=w;cv.height=h;dep&&dep.destroy();msa&&msa.destroy();
+  dep=dev.createTexture({size:[w,h],format:'depth24plus',sampleCount:4,usage:GPUTextureUsage.RENDER_ATTACHMENT});
+  msa=dev.createTexture({size:[w,h],format:fmt,sampleCount:4,usage:GPUTextureUsage.RENDER_ATTACHMENT});
+}
+const mul=(a,b)=>{const o=new Float32Array(16);for(let c=0;c<4;c++)for(let r=0;r<4;r++){let s=0;for(let k=0;k<4;k++)s+=a[k*4+r]*b[c*4+k];o[c*4+r]=s;}return o};
+function camera(){
+  const e=[dist*Math.cos(pitch)*Math.sin(yaw),dist*Math.sin(pitch),dist*Math.cos(pitch)*Math.cos(yaw)];
+  const nz=Math.hypot(...e),z=e.map(v=>v/nz);let x=cross([0,1,0],z);const nx=Math.hypot(...x);x=x.map(v=>v/nx);const y=cross(z,x);
+  const V=[x[0],y[0],z[0],0,x[1],y[1],z[1],0,x[2],y[2],z[2],0,-dot(x,e),-dot(y,e),-dot(z,e),1];
+  // Narrow viewports (portrait phones) need a wider field of view so the cube is not cropped.
+  const asp=cv.width/cv.height,f=1/Math.tan(Math.PI/8)*Math.min(1,asp/1.1),n=.1,fr=60;
+  return mul([f/asp,0,0,0,0,f,0,0,0,0,fr/(n-fr),-1,0,0,n*fr/(n-fr),0],V);
+}
+const VB=new Float32Array(1400*10);let vn=0,ax=[0,1,0],ang=0,meshDirty=true;
+const rot=v=>{const c=Math.cos(ang),s=Math.sin(ang),k=cross(ax,v),d=dot(ax,v);
+  return[v[0]*c+k[0]*s+ax[0]*d*(1-c),v[1]*c+k[1]*s+ax[1]*d*(1-c),v[2]*c+k[2]*s+ax[2]*d*(1-c)]};
+function setAnim(){
+  if(cur){ax=FN[faceOf(cur.a)];const e=cur.t*cur.t*(3-2*cur.t);ang=sgn(cur.a)*Math.PI/2*e;}else ang=0;
+}
+function quad(c,n,hs,col,lay){
+  const u=Math.abs(n[1])>.5?[1,0,0]:[0,1,0],v=cross(n,u);
+  const P=[[-1,-1],[1,-1],[1,1],[-1,1]].map(([a,b])=>[c[0]+(u[0]*a+v[0]*b)*hs,c[1]+(u[1]*a+v[1]*b)*hs,c[2]+(u[2]*a+v[2]*b)*hs]);
+  for(const i of [0,1,2,0,2,3]){const o=vn*10;VB.set(P[i],o);VB.set(n,o+3);VB.set(col,o+6);VB[o+9]=lay?1:0;vn++;}
+}
+const at=(p,n,o)=>[p[0]+n[0]*o,p[1]+n[1]*o,p[2]+n[2]*o];
+// Geometry is built un-rotated; vertices of the turning layer carry flag=1 and get rotated at draw time.
+function buildMesh(){
+  vn=0;const fa=cur?FN[faceOf(cur.a)]:null;
+  const inL=p=>!!fa&&dot(p,fa)>.5;
+  for(let x=-1;x<=1;x++)for(let y=-1;y<=1;y++)for(let z=-1;z<=1;z++){
+    if(!x&&!y&&!z)continue;const p=[x,y,z],l=inL(p);
+    for(const n of FN)quad(at(p,n,.49),n,.49,BODY,l);
+  }
+  FL.forEach((f,i)=>quad(at(f.p,f.n,.5),f.n,.42,COL[state[i]],inL(f.p)));
+  FN.forEach((n,i)=>quad(at(n,n,.5),n,.42,COL[i],inL(n)));
+}
+function drawGPU(){
+  fit();setAnim();
+  if(meshDirty){buildMesh();dev.queue.writeBuffer(vbuf,0,VB,0,vn*10);meshDirty=false;}
+  const u=new Float32Array(36);u.set(camera());u.set([.35,.8,.5,0],16);
+  const m=Math.hypot(.35,.8,.5);u[16]/=m;u[17]/=m;u[18]/=m;
+  [[1,0,0],[0,1,0],[0,0,1]].forEach((b,i)=>{u.set(rot(b),20+i*4);});u[35]=1;
+  dev.queue.writeBuffer(ubuf,0,u);
+  const enc=dev.createCommandEncoder();
+  const pass=enc.beginRenderPass({
+    colorAttachments:[{view:msa.createView(),resolveTarget:ctx.getCurrentTexture().createView(),clearValue:{r:0,g:0,b:0,a:0},loadOp:'clear',storeOp:'discard'}],
+    depthStencilAttachment:{view:dep.createView(),depthClearValue:1,depthLoadOp:'clear',depthStoreOp:'discard'}});
+  pass.setPipeline(pipe);pass.setBindGroup(0,bind);pass.setVertexBuffer(0,vbuf);pass.draw(vn);pass.end();
+  dev.queue.submit([enc.finish()]);
+}
+
+/* ===== CPU fallback renderer (Canvas 2D, painter's algorithm) ===== */
+let mode='gpu',c2;
+function initCPU(){
+  c2=cv.getContext('2d');
+  if(!c2)throw new Error('Could not create a 2D canvas either.');
+  mode='cpu';badge('bRen','Display: CPU (2D canvas)');
+}
+function draw2d(){
+  const d=DPR(),w=Math.max(1,cv.clientWidth*d|0),h=Math.max(1,cv.clientHeight*d|0);
+  if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h;}
+  setAnim();if(meshDirty){buildMesh();meshDirty=false;}
+  const e=[dist*Math.cos(pitch)*Math.sin(yaw),dist*Math.sin(pitch),dist*Math.cos(pitch)*Math.cos(yaw)];
+  const nz=Math.hypot(...e),z=e.map(v=>v/nz);let x=cross([0,1,0],z);const nx=Math.hypot(...x);x=x.map(v=>v/nx);const y=cross(z,x);
+  const asp=w/h,f=1/Math.tan(Math.PI/8)*Math.min(1,asp/1.1),L=[.35,.8,.5],lm=Math.hypot(...L),turn=!!cur;
+  const list=[];
+  for(let k=0;k<vn/6;k++){
+    const base=k*60,idx=[0,1,2,5].map(i=>base+i*10),fl=VB[base+9]>.5&&turn;
+    let nn=[VB[base+3],VB[base+4],VB[base+5]];if(fl)nn=rot(nn);
+    const Q=idx.map(i=>{const p=[VB[i],VB[i+1],VB[i+2]];return fl?rot(p):p});
+    const cx=(Q[0][0]+Q[2][0])/2,cy=(Q[0][1]+Q[2][1])/2,cz=(Q[0][2]+Q[2][2])/2;
+    if(dot(nn,[e[0]-cx,e[1]-cy,e[2]-cz])<=0)continue; // back-facing
+    const P=Q.map(p=>{const q=[p[0]-e[0],p[1]-e[1],p[2]-e[2]],vz=-dot(z,q);return[(f/asp*dot(x,q)/vz*.5+.5)*w,(.5-f*dot(y,q)/vz*.5)*h,vz]});
+    const c=[VB[base+6],VB[base+7],VB[base+8]],body=Math.abs(c[0]-.1)<.001&&Math.abs(c[1]-.11)<.001;
+    const sh=.5+.5*Math.max(dot(nn,L)/lm,0);
+    list.push({P,depth:(P[0][2]+P[2][2])/2-(body?0:.03),col:'rgb('+c.map(v=>Math.min(255,v*sh*255)|0).join(',')+')'});
+  }
+  list.sort((a,b)=>b.depth-a.depth);
+  c2.clearRect(0,0,w,h);c2.lineJoin='round';c2.lineWidth=Math.max(1,d);
+  for(const q of list){
+    c2.beginPath();c2.moveTo(q.P[0][0],q.P[0][1]);for(let i=1;i<4;i++)c2.lineTo(q.P[i][0],q.P[i][1]);c2.closePath();
+    c2.fillStyle=c2.strokeStyle=q.col;c2.fill();c2.stroke();
+  }
+}
+const draw=()=>mode==='gpu'?drawGPU():draw2d();
+
+/* ===== Camera input: orbit (1 pointer), pinch zoom (2), wheel, double-click reset ===== */
+const pts=new Map(),clampD=d=>Math.max(5,Math.min(20,d));
+const pinch=()=>{const [a,b]=[...pts.values()];return Math.hypot(a.x-b.x,a.y-b.y)};
+function resetView(){yaw=.8;pitch=.5;dist=9;dirty=true;}
+cv.onpointerdown=e=>{pts.set(e.pointerId,{x:e.clientX,y:e.clientY});cv.setPointerCapture(e.pointerId)};
+cv.onpointerup=cv.onpointercancel=e=>{pts.delete(e.pointerId)};
+cv.onpointermove=e=>{
+  const p=pts.get(e.pointerId);if(!p)return;
+  if(pts.size===1){yaw-=(e.clientX-p.x)*.01;pitch=Math.max(-1.5,Math.min(1.5,pitch+(e.clientY-p.y)*.01));p.x=e.clientX;p.y=e.clientY;}
+  else if(pts.size===2){const d0=pinch();p.x=e.clientX;p.y=e.clientY;const d1=pinch();if(d1>0)dist=clampD(dist*d0/d1);}
+  dirty=true;
+};
+cv.addEventListener('wheel',e=>{e.preventDefault();dist=clampD(dist+e.deltaY*.005);dirty=true;},{passive:false});
+cv.ondblclick=resetView;$('rview').onclick=resetView;
+
+/* ===== Main loop ===== */
+let t0=performance.now();
+function frame(now){
+  const dt=Math.min(.1,(now-t0)/1000);t0=now;
+  if(!cur&&queue.length){cur={a:queue.shift(),t:0};meshDirty=true;}
+  if(cur){
+    cur.t+=dt*(3+queue.length)*spdV;
+    if(cur.t>=1){state=apply(state,cur.a);cur=null;dirty=meshDirty=true;if(solving){planDone++;renderPlan();}}
+  }
+  if(solving&&!cur&&!queue.length&&!searching){
+    if(isSolved(state))stop('Solved in <b>'+steps+' moves</b>.');
+    else if(steps>=MAX_STEPS)stop('Gave up after '+MAX_STEPS+' moves. Try a wider search.');
+    else runSearch();
+  }
+  if(cur||dirty){dirty=false;draw();}
+  requestAnimationFrame(frame);
+}
+ui();
+function start(){new ResizeObserver(()=>dirty=true).observe(cv);requestAnimationFrame(frame);autoload();}
+initGPU().then(()=>{badge('bRen','Display: WebGPU','ok');start();})
+  .catch(e=>{
+    console.warn('WebGPU unavailable, using CPU renderer:',e);
+    try{initCPU();start();}
+    catch(e2){fail('Cannot draw the cube',e.message+' '+e2.message);autoload();}
+  });
+</script>
+</body>
+</html>
