@@ -7,7 +7,6 @@ The model is not perfect. Greedy play degrades quickly as scramble depth grows, 
 ## Repository layout
 
 ```
-assets/     results plot and demo
 training/   Python training, evaluation, ONNX export, C++ cube module
 viewer/     C++ desktop viewer (raylib + ONNX Runtime)
 web/        browser viewer (WebGPU + onnxruntime-web)
@@ -34,7 +33,6 @@ Solve rate by scramble depth (fresh random scrambles, 100 per depth):
 | 14 | 2.0%  | 69.0%  | 85.7%  |
 | 18 | 0.0%  | 62.4%  | 82.2%  |
 
-![Solve rate by scramble depth](assets/eval_depth_curves.png)
 
 Notes:
 
