@@ -28,8 +28,8 @@ struct EdgeCubie {
 
 class Rubik {
 public:
-    vector<CornerCubie> corners; // size 8 — corners[i] = what's sitting in slot i
-    vector<EdgeCubie> edges;     // size 12 — edges[i] = what's sitting in slot i
+    vector<CornerCubie> corners; // size 8 â€” corners[i] = what's sitting in slot i
+    vector<EdgeCubie> edges;     // size 12 â€” edges[i] = what's sitting in slot i
 
     Rubik() : corners{
         {0,0}, {1,0}, {2,0}, {3,0}, {4,0}, {5,0}, {6,0}, {7,0}
@@ -213,7 +213,7 @@ public:
     }
 
     // Scrambles the cube with exactly `count` random moves, using the FULL move set
-    // (all 6 faces × {normal, prime, double} = 18 possible moves per step).
+    // (all 6 faces Ã— {normal, prime, double} = 18 possible moves per step).
     // This is independent from actionNames()/applyActionIndex(), which stays
     // restricted to the 12 single-turn moves for the DQN action space.
     // Returns the move sequence used, so it can be printed/replayed/reversed.
