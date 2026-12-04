@@ -49,8 +49,10 @@ button:focus-visible,input:focus-visible,select:focus-visible,.file:focus-within
 .field{display:flex;flex-direction:column;gap:5px;color:var(--mute);font-size:13px}
 .field .top{display:flex;justify-content:space-between}
 .field output{color:var(--ink);font-variant-numeric:tabular-nums}
-input[type=number],select{font:inherit;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);min-width:0}
+input[type=number],input[type=url],select{font:inherit;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);min-width:0}
 input[type=number]{width:84px}
+input[type=url]{width:100%}
+.row .file span{padding:9px 14px;height:100%}
 input[type=range]{accent-color:var(--acc);width:100%}
 .pad{display:grid;grid-template-columns:repeat(6,1fr);gap:6px}
 .pad button{padding:8px 0;background:var(--card);color:var(--ink);border-color:var(--line);font-family:ui-monospace,Menlo,Consolas,monospace}
@@ -99,8 +101,11 @@ kbd{font:600 12px ui-monospace,Menlo,Consolas,monospace;padding:1px 5px;border-r
     <label class="field"><span class="top">Animation speed <output id="spdv">1×</output></span>
       <input id="spd" type="range" min=".25" max="5" step=".25" value="1">
     </label>
-    <label class="file"><input id="file" type="file" multiple accept=".onnx,.data"><span>Load model files…</span></label>
-    <p class="hint" style="margin-top:-6px">Pick <b>cube_model.onnx</b> and <b>cube_model.onnx.data</b> together.</p>
+    <label class="field">Model URL (GitHub or Hugging Face)
+      <input id="murl" type="url" placeholder="https://huggingface.co/you/cube/blob/main/cube_model.onnx" spellcheck="false" autocomplete="off">
+    </label>
+    <div class="row"><button id="mload" class="ghost">Load from URL</button><label class="file" style="flex:1"><input id="file" type="file" multiple accept=".onnx,.data"><span>Upload files…</span></label></div>
+    <p class="hint" style="margin-top:-4px">Paste a link to <b>cube_model.onnx</b> or its folder; <b>.onnx.data</b> is fetched from the same place. Or upload both files.</p>
   </section>
 
   <p class="hint">Keys <kbd>U</kbd> <kbd>D</kbd> <kbd>R</kbd> <kbd>L</kbd> <kbd>F</kbd> <kbd>B</kbd> turn a face; hold <kbd>Shift</kbd> for the inverse. Drag to orbit, scroll or pinch to zoom, double-click to reset the view.</p>
@@ -120,6 +125,8 @@ const ACTIONS = ["U","D","R","L","F","B","U'","D'","R'","L'","F'","B'"];
 // is not solved by beam 100, flip this sign.
 const CW = -1;
 const MODEL_URL = "cube_model.onnx", DATA_URL = "cube_model.onnx.data";
+// Optional: set this once to your hosted model (e.g. a Hugging Face link) so every visitor loads it automatically.
+const REMOTE_MODEL = "";
 const MAX_STEPS = 100, SEARCH_CAP = 40, PLAY_ON_FAIL = 8;
 
 /* ===== Cube model (same piece/slot/orientation conventions as main.cpp) ===== */
@@ -194,7 +201,10 @@ async function loadModel(onnx,data){
   badge('bModel','Model: loading');$('solve').disabled=true;
   if(data&&data.length<4096&&new TextDecoder().decode(data.slice(0,60)).includes('git-lfs'))
     throw new Error('cube_model.onnx.data is a Git LFS pointer file, not the real weights. Commit it without LFS (limit 100 MB) or host it elsewhere.');
-  const mb=data?' [weights file: '+(data.length/1048576).toFixed(1)+' MB]':'';
+  const peek=data&&data.length<2048?' starting with "'+new TextDecoder().decode(data.slice(0,80)).replace(/\s+/g,' ')+'"':'';
+  const mb=data?' [weights file received: '+data.length.toLocaleString()+' bytes'+peek+']':'';
+  if(data&&data.length<4096&&/<(!doctype|html)/i.test(new TextDecoder().decode(data.slice(0,200))))
+    throw new Error('The server returned a web page instead of cube_model.onnx.data (wrong path or a 404 page).'+mb);
   const ext=data?[{path:DATA_URL,data}]:undefined;
   try{sess=await ort.InferenceSession.create(onnx,{executionProviders:['webgpu'],externalData:ext});be='WebGPU';}
   catch(e){console.warn(e);
@@ -203,12 +213,57 @@ async function loadModel(onnx,data){
   badge('bModel','Model: ready','ok');badge('bBe','Inference: '+be,be==='WebGPU'?'ok':'');
   $('solve').disabled=false;say('Model ready. Scramble the cube, then press <b>Solve</b>.');
 }
+// GitHub / Hugging Face page links -> direct, CORS-enabled file URLs.
+function resolveModelUrls(input){
+  let u=input.trim().split(/[?#]/)[0].replace(/\/+$/,''),m;
+  if(m=u.match(/^https?:\/\/github\.com\/([^/]+)\/([^/]+?)(?:\.git)?(?:\/(?:blob|tree|raw)\/([^/]+)(?:\/(.*))?)?$/))
+    u='https://raw.githubusercontent.com/'+m[1]+'/'+m[2]+'/'+(m[3]||'HEAD')+(m[4]?'/'+m[4]:'');
+  else if(m=u.match(/^https?:\/\/huggingface\.co\/([^/]+\/[^/]+)(?:\/(?:blob|tree|resolve)\/([^/]+)(?:\/(.*))?)?$/))
+    u='https://huggingface.co/'+m[1]+'/resolve/'+(m[2]||'main')+(m[3]?'/'+m[3]:'');
+  if(!/\.onnx$/i.test(u))u+='/'+MODEL_URL;
+  return[u,u+'.data'];
+}
+async function fetchBytes(url,label){
+  const r=await fetch(url);
+  if(!r.ok){const e=new Error('HTTP '+r.status+' for '+url);e.status=r.status;throw e;}
+  const total=+r.headers.get('content-length')||0,rd=r.body.getReader(),parts=[];let got=0;
+  for(;;){
+    const{done,value}=await rd.read();if(done)break;
+    parts.push(value);got+=value.length;
+    say(label+' '+(total?Math.round(got/total*100)+'%':(got/1048576).toFixed(0)+' MB')+'…');
+  }
+  const out=new Uint8Array(got);let o=0;for(const p of parts){out.set(p,o);o+=p.length;}return out;
+}
+async function loadFromUrl(){
+  const input=$('murl').value.trim();
+  if(!input){say('Paste a link to <b>cube_model.onnx</b> first.');return;}
+  const[mu,du]=resolveModelUrls(input);
+  $('mload').disabled=true;badge('bModel','Model: downloading');
+  try{
+    const onnx=await fetchBytes(mu,'Downloading model');
+    let data;try{data=await fetchBytes(du,'Downloading weights');}catch(e){if(e.status!==404)throw e;}
+    try{localStorage.setItem('modelUrl',input);}catch(e){}
+    await loadModel(onnx,data);
+  }catch(e){
+    badge('bModel','Model: failed','bad');
+    say('Could not load from that link: '+e.message+(e instanceof TypeError?' (network or CORS problem; use a github.com or huggingface.co link).':''));
+  }finally{$('mload').disabled=false;}
+}
 async function autoload(){
-  let a,b;
-  try{[a,b]=await Promise.all([fetch(MODEL_URL),fetch(DATA_URL)]);if(!a.ok)throw 0;}
-  catch(e){badge('bModel','Model: not loaded','bad');say('Model not found next to this page. Use <b>Load model files…</b> below, or serve this folder over HTTP.');return;}
+  const q=new URLSearchParams(location.search).get('model')||REMOTE_MODEL;
+  let saved='';try{saved=localStorage.getItem('modelUrl')||'';}catch(e){}
+  if(q){$('murl').value=q;return loadFromUrl();}
+  if(saved)$('murl').value=saved;
+  let a,b,why='';
+  try{[a,b]=await Promise.all([fetch(MODEL_URL,{cache:'no-cache'}),fetch(DATA_URL,{cache:'no-cache'})]);if(!a.ok)why='HTTP '+a.status+' for '+a.url;}
+  catch(e){why='network error: '+e.message;}
+  if(why){
+    if(saved)return loadFromUrl();
+    badge('bModel','Model: not loaded','bad');
+    say('Could not load <b>'+MODEL_URL+'</b> from this page ('+why+'). File names are case-sensitive and the file must sit in the same folder as index.html. Or paste a link / upload the files below.');return;
+  }
   try{await loadModel(new Uint8Array(await a.arrayBuffer()),b.ok?new Uint8Array(await b.arrayBuffer()):undefined);}
-  catch(e){badge('bModel','Model: failed','bad');say('The model was found but could not be loaded: '+e.message);}
+  catch(e){badge('bModel','Model: failed','bad');say('The model was found but could not be loaded: '+e.message+(b.ok?'':' Note: <b>'+DATA_URL+'</b> returned HTTP '+b.status+' at '+b.url+'.'));}
 }
 
 /* ===== App state ===== */
@@ -254,6 +309,8 @@ $('reset').onclick=()=>{stop();state=SOLVED.slice();cur=null;visited.clear();pla
 $('scr').onclick=scramble;
 $('depth').onchange=()=>{$('depth').value=Math.max(1,Math.min(40,+$('depth').value||14));};
 let spdV=1;$('spd').oninput=()=>{spdV=+$('spd').value;$('spdv').textContent=spdV+'×';};
+$('mload').onclick=loadFromUrl;
+$('murl').onkeydown=e=>{if(e.key==='Enter')loadFromUrl();};
 $('file').onchange=async e=>{
   const fs=[...e.target.files],m=fs.find(f=>f.name.endsWith('.onnx')),d=fs.find(f=>f.name.endsWith('.data'));
   if(!m){say('Select the <b>.onnx</b> file (and its <b>.onnx.data</b> file).');return;}
