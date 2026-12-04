@@ -13,6 +13,7 @@ html,body{margin:0;height:100%}
 body{font:15px/1.45 "Avenir Next","Segoe UI",system-ui,sans-serif;color:var(--ink);background:var(--bg)}
 main{display:grid;grid-template-columns:330px 1fr;height:100dvh}
 aside{background:var(--panel);border-right:1px solid var(--line);padding:20px 18px calc(20px + env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;gap:16px;overflow:auto}
+aside>*{flex-shrink:0}
 header{display:flex;flex-direction:column;gap:8px}
 h1{font-size:22px;margin:0;letter-spacing:-.01em}
 h2{font-size:13px;font-weight:600;margin:0 0 8px;color:var(--mute)}
@@ -30,7 +31,7 @@ canvas:active{cursor:grabbing}
 .err div{max-width:36ch}
 .err strong{display:block;font-size:17px;margin-bottom:6px}
 .err p{margin:0;color:var(--mute)}
-.status{margin:0;padding:10px 12px;min-height:3.4em;border-radius:10px;background:var(--card);border:1px solid var(--line);color:var(--mute)}
+.status{overflow-wrap:anywhere;margin:0;padding:10px 12px;min-height:3.4em;border-radius:10px;background:var(--card);border:1px solid var(--line);color:var(--mute)}
 .status b{color:var(--ink);font-weight:600}
 .plan{display:none;flex-wrap:wrap;gap:4px;max-height:96px;overflow:auto;padding:2px}
 .plan.on{display:flex}
@@ -191,9 +192,14 @@ async function beam(start,W,cap,seed){
 function badge(id,txt,cls){const e=$(id);e.textContent=txt;e.className='badge '+(cls||'');}
 async function loadModel(onnx,data){
   badge('bModel','Model: loading');$('solve').disabled=true;
+  if(data&&data.length<4096&&new TextDecoder().decode(data.slice(0,60)).includes('git-lfs'))
+    throw new Error('cube_model.onnx.data is a Git LFS pointer file, not the real weights. Commit it without LFS (limit 100 MB) or host it elsewhere.');
+  const mb=data?' [weights file: '+(data.length/1048576).toFixed(1)+' MB]':'';
   const ext=data?[{path:DATA_URL,data}]:undefined;
   try{sess=await ort.InferenceSession.create(onnx,{executionProviders:['webgpu'],externalData:ext});be='WebGPU';}
-  catch(e){console.warn(e);sess=await ort.InferenceSession.create(onnx,{executionProviders:['wasm'],externalData:ext});be='WASM (CPU)';}
+  catch(e){console.warn(e);
+    try{sess=await ort.InferenceSession.create(onnx,{executionProviders:['wasm'],externalData:ext});be='WASM (CPU)';}
+    catch(e2){throw new Error(e2.message+mb+(/out of bounds/i.test(e2.message)?' The .data file is smaller than the model expects: it is truncated, from a different export, or an LFS pointer. Re-export and re-upload both files together.':''));}}
   badge('bModel','Model: ready','ok');badge('bBe','Inference: '+be,be==='WebGPU'?'ok':'');
   $('solve').disabled=false;say('Model ready. Scramble the cube, then press <b>Solve</b>.');
 }
