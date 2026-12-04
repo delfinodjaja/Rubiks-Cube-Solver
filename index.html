@@ -533,7 +533,7 @@ ui();
 function start(){new ResizeObserver(()=>dirty=true).observe(cv);requestAnimationFrame(frame);autoload();}
 initGPU().then(()=>{badge('bRen','Display: WebGPU','ok');start();})
   .catch(e=>{
-    console.warn('WebGPU unavailable, using CPU renderer:',e);$('req').open=true;
+    console.warn('WebGPU unavailable, using CPU renderer:',e);
     try{initCPU();start();}
     catch(e2){fail('Cannot draw the cube',e.message+' '+e2.message);autoload();}
   });
