@@ -27,13 +27,12 @@ depths = list(range(8, 21))
 depths = [6, 8, 10, 14, 18]
 greedy, beam = [], []
 for d in depths:
-    m, _ = judge(agent, gc, d)
     g, _ = judge_beam(agent, gc, n=d, k=N_EVAL, beam_width=100, threshold=0.85,
                       move_cap_multiplier=4)
     b, _ = judge_beam(agent, gc, n=d, k=N_EVAL, beam_width=500, threshold=0.85,
                       move_cap_multiplier=4)
     greedy.append(g); beam.append(b)
-    print(f"depth {d}: beam_100={g:.3f}  beam_500={b:.3f} greedy={m:.3f}")
+    print(f"depth {d}: beam_100={g:.3f}  beam_500={b:.3f}")
 
 @torch.no_grad()
 def mean_value(agent, gc, depth, n=1000):
