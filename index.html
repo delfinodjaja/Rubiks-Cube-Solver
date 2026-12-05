@@ -172,7 +172,7 @@ details.req .note{margin:10px 0 0;font-size:12px}
 const ACTIONS = ["U","D","R","L","F","B","U'","D'","R'","L'","F'","B'"];
 // +1 or -1: physical turn direction of a plain move (e.g. "U"). If a depth-6 scramble
 // is not solved by beam 100, flip this sign.
-const CW = -1;
+const CW = 1;
 const MODEL_URL = "cube_model.onnx", DATA_URL = "cube_model.onnx.data";
 // Optional: set this once to your hosted model (e.g. a Hugging Face link) so every visitor loads it automatically.
 const REMOTE_MODEL = "";
