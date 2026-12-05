@@ -169,9 +169,8 @@ details.req .note{margin:10px 0 0;font-size:12px}
 <script>
 /* ===== Settings: keep these identical to the C++ / training code ===== */
 // Must match Rubik::actionNames() order exactly (index = network output index).
-const ACTIONS = ["U","D","R","L","F","B","U'","D'","R'","L'","F'","B'"];
-// +1 or -1: physical turn direction of a plain move (e.g. "U"). If a depth-6 scramble
-// is not solved by beam 100, flip this sign.
+const ACTIONS = ["U","U'","D","D'","R","R'","L","L'","F","F'","B","B'"];
+// Turn direction of a plain move (e.g. "U"). 1 matches rubik.hpp; do not change it.
 const CW = 1;
 const MODEL_URL = "cube_model.onnx", DATA_URL = "cube_model.onnx.data";
 // Optional: set this once to your hosted model (e.g. a Hugging Face link) so every visitor loads it automatically.
@@ -238,8 +237,8 @@ async function qvals(states){
   const out=await sess.run({corner_ids:T(ci,[nb,8]),corner_orients:T(co,[nb,8]),edge_ids:T(ei,[nb,12]),edge_orients:T(eo,[nb,12]),last_action:T(la,[nb])});
   return await out.q_values.getData();
 }
-// states one move from solved -> the move that finishes them (a+6)%12 is the inverse of a
-const ONE=new Map();ACTIONS.forEach((_,a)=>ONE.set(key(apply(SOLVED,a)),(a+6)%12));
+// states one move from solved -> the move that finishes them (a^1 is the inverse of a)
+const ONE=new Map();ACTIONS.forEach((_,a)=>ONE.set(key(apply(SOLVED,a)),a^1));
 async function beam(start,W,cap,seed){
   if(isSolved(start))return{solved:true,path:[]};
   const closed=new Set(seed),k0=key(start);closed.add(k0);
@@ -417,7 +416,8 @@ $('file').onchange=async e=>{
   catch(err){badge('bModel','Model: failed','bad');say('Could not load the model: '+err.message);}
   e.target.value='';
 };
-ACTIONS.forEach((n,a)=>{const b=document.createElement('button');b.textContent=n;b.setAttribute('aria-label','Turn '+n);b.onclick=()=>{queue.push(a);};$('pad').appendChild(b);});
+// Buttons stay in two rows (plain moves, then inverses), independent of the network's action order.
+[0,2,4,6,8,10,1,3,5,7,9,11].forEach(a=>{const n=ACTIONS[a],b=document.createElement('button');b.textContent=n;b.setAttribute('aria-label','Turn '+n);b.onclick=()=>{queue.push(a);};$('pad').appendChild(b);});
 addEventListener('keydown',e=>{
   if(/INPUT|SELECT|TEXTAREA/.test(e.target.tagName)||e.ctrlKey||e.metaKey||e.altKey||solving)return;
   const L=e.key.toUpperCase();if(L.length!==1||!"URFDLB".includes(L))return;
