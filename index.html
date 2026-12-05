@@ -178,17 +178,17 @@ const MODEL_URL = "cube_model.onnx", DATA_URL = "cube_model.onnx.data";
 const REMOTE_MODEL = "";
 const MAX_STEPS = 100, SEARCH_CAP = 40, PLAY_ON_FAIL = 8;
 // Models served from the repo's main branch (raw.githubusercontent.com allows cross-origin fetches,
-// and caches for a few minutes). Each folder must hold cube_model.onnx and cube_model.onnx.data.
+// and caches for a few minutes). onnx/data are the file names in the repo (default: MODEL_URL/DATA_URL).
 // base:"" means the page's own folder (the original 4M files already on this branch).
 const RAW = "https://raw.githubusercontent.com/delfinodjaja/Rubiks-Cube-Solver/main/models/";
 const MODELS = {
-  distilled:{name:"4M distilled", base:RAW+"rubiks_4M_Distilled/", def:32,
+  distilled:{name:"4M distilled", base:RAW+"rubiks_4M_Distilled/", onnx:"cube_model_4m_distilled.onnx", data:"cube_model_4m_distilled.onnx.data", def:32,
     widths:[[8,"8 · fastest"],[16,"16"],[32,"32 · balanced"],[100,"100 · most reliable"]],
     hint:"Distilled from the 9M model, so it needs far less search. Width 32 or more solves nearly all scrambles in testing."},
   base4:{name:"4M original", base:"", def:500,
     widths:[[100,"100"],[500,"500 · thorough"]],
     hint:"The original 4M model. It needs a wide search on deep scrambles."},
-  nine:{name:"9M", base:RAW+"rubiks_9M/", def:500,
+  nine:{name:"9M", base:RAW+"rubiks_9M/", onnx:"cube_model_9m.onnx", data:"cube_model_9m.onnx.data", def:500,
     widths:[[100,"100"],[500,"500 · thorough"]],
     hint:"Larger model, but it needs a wide search (500) to be reliable."}
 };
@@ -264,6 +264,13 @@ async function beam(start,W,cap,seed){
   return{solved:false,path:pathOf(beams[0])};
 }
 function badge(id,txt,cls){const e=$(id);e.textContent=txt;e.className='badge '+(cls||'');}
+// The weights file name recorded inside the .onnx; onnxruntime only accepts external data under that exact name.
+function dataName(onnx){
+  const m=new TextDecoder('latin1').decode(onnx).match(/location\x12([\s\S])/);
+  if(!m)return DATA_URL;
+  const at=m.index+m[0].length;
+  return new TextDecoder().decode(onnx.subarray(at,at+m[1].charCodeAt(0)));
+}
 async function loadModel(onnx,data){
   badge('bModel','Model: loading');$('solve').disabled=true;const old=sess;
   if(data&&data.length<4096&&new TextDecoder().decode(data.slice(0,60)).includes('git-lfs'))
@@ -272,7 +279,7 @@ async function loadModel(onnx,data){
   const mb=data?' [weights file received: '+data.length.toLocaleString()+' bytes'+peek+']':'';
   if(data&&data.length<4096&&/<(!doctype|html)/i.test(new TextDecoder().decode(data.slice(0,200))))
     throw new Error('The server returned a web page instead of cube_model.onnx.data (wrong path or a 404 page).'+mb);
-  const ext=data?[{path:DATA_URL,data}]:undefined;
+  const ext=data?[{path:dataName(onnx),data}]:undefined;
   try{sess=await ort.InferenceSession.create(onnx,{executionProviders:['webgpu'],externalData:ext});be='WebGPU';}
   catch(e){console.warn(e);
     try{sess=await ort.InferenceSession.create(onnx,{executionProviders:['wasm'],externalData:ext});be='WASM (CPU)';}
@@ -326,8 +333,8 @@ async function loadPreset(key,quiet){
   const m=MODELS[key];
   stop();$('msel').disabled=true;$('msel').value=key;setWidths(m);badge('bModel','Model: downloading');
   try{
-    const onnx=await fetchBytes(m.base+MODEL_URL,'Downloading '+m.name);
-    let data;try{data=await fetchBytes(m.base+DATA_URL,'Downloading weights');}catch(e){if(e.status!==404)throw e;}
+    const onnx=await fetchBytes(m.base+(m.onnx||MODEL_URL),'Downloading '+m.name);
+    let data;try{data=await fetchBytes(m.base+(m.data||DATA_URL),'Downloading weights');}catch(e){if(e.status!==404)throw e;}
     await loadModel(onnx,data);
     curKey=key;curName=m.name;badge('bModel','Model: '+m.name,'ok');
     return true;
