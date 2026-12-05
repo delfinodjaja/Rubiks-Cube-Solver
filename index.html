@@ -96,7 +96,7 @@ details.req .note{margin:10px 0 0;font-size:12px}
       <dt>CPU</dt><dd>Any 64-bit dual-core</dd>
       <dt>GPU</dt><dd>Not required</dd>
       <dt>RAM</dt><dd>4 GB</dd>
-      <dt>Network</dt><dd>Internet on first visit (~19 MB model)</dd>
+      <dt>Network</dt><dd>Internet on first visit (~19 MB for the 4M models, ~36 MB for the 9M model)</dd>
     </dl>
   </div>
   <div class="tier rec">
@@ -138,8 +138,12 @@ details.req .note{margin:10px 0 0;font-size:12px}
 
   <section style="display:flex;flex-direction:column;gap:12px">
     <h2>Settings</h2>
+    <label class="field">Model
+      <select id="msel"><option value="distilled">4M distilled (recommended, ~19 MB)</option><option value="base4">4M original (~19 MB)</option><option value="nine">9M (~36 MB)</option><option value="custom" hidden>Custom model</option></select>
+    </label>
+    <p class="hint" id="mhint" style="margin-top:-6px"></p>
     <label class="field">Search width (higher is slower, finds more)
-      <select id="bw"><option value="8">8 · fastest</option><option value="32">32</option><option value="100">100 · balanced</option><option value="500" selected>500 · thorough</option></select>
+      <select id="bw"></select>
     </label>
     <label class="field"><span class="top">Animation speed <output id="spdv">1×</output></span>
       <input id="spd" type="range" min=".25" max="5" step=".25" value="1">
@@ -173,6 +177,24 @@ const MODEL_URL = "cube_model.onnx", DATA_URL = "cube_model.onnx.data";
 // Optional: set this once to your hosted model (e.g. a Hugging Face link) so every visitor loads it automatically.
 const REMOTE_MODEL = "";
 const MAX_STEPS = 100, SEARCH_CAP = 40, PLAY_ON_FAIL = 8;
+// Models served from the repo's main branch (raw.githubusercontent.com allows cross-origin fetches,
+// and caches for a few minutes). Each folder must hold cube_model.onnx and cube_model.onnx.data.
+// base:"" means the page's own folder (the original 4M files already on this branch).
+const RAW = "https://raw.githubusercontent.com/delfinodjaja/Rubiks-Cube-Solver/main/models/";
+const MODELS = {
+  distilled:{name:"4M distilled", base:RAW+"rubiks_4M_Distilled/", def:32,
+    widths:[[8,"8 · fastest"],[16,"16"],[32,"32 · balanced"],[100,"100 · most reliable"]],
+    hint:"Distilled from the 9M model, so it needs far less search. Width 32 or more solves nearly all scrambles in testing."},
+  base4:{name:"4M original", base:"", def:500,
+    widths:[[100,"100"],[500,"500 · thorough"]],
+    hint:"The original 4M model. It needs a wide search on deep scrambles."},
+  nine:{name:"9M", base:RAW+"rubiks_9M/", def:500,
+    widths:[[100,"100"],[500,"500 · thorough"]],
+    hint:"Larger model, but it needs a wide search (500) to be reliable."}
+};
+const CUSTOM = {name:"Custom model", def:100, hint:"Custom model.",
+  widths:[[8,"8 · fastest"],[16,"16"],[32,"32"],[100,"100 · balanced"],[500,"500 · thorough"]]};
+const DEFAULT_MODEL = "distilled";
 
 /* ===== Cube model (same piece/slot/orientation conventions as main.cpp) ===== */
 const FN=[[0,1,0],[1,0,0],[0,0,1],[0,-1,0],[-1,0,0],[0,0,-1]]; // U R F D L B
@@ -243,7 +265,7 @@ async function beam(start,W,cap,seed){
 }
 function badge(id,txt,cls){const e=$(id);e.textContent=txt;e.className='badge '+(cls||'');}
 async function loadModel(onnx,data){
-  badge('bModel','Model: loading');$('solve').disabled=true;
+  badge('bModel','Model: loading');$('solve').disabled=true;const old=sess;
   if(data&&data.length<4096&&new TextDecoder().decode(data.slice(0,60)).includes('git-lfs'))
     throw new Error('cube_model.onnx.data is a Git LFS pointer file, not the real weights. Commit it without LFS (limit 100 MB) or host it elsewhere.');
   const peek=data&&data.length<2048?' starting with "'+new TextDecoder().decode(data.slice(0,80)).replace(/\s+/g,' ')+'"':'';
@@ -255,7 +277,7 @@ async function loadModel(onnx,data){
   catch(e){console.warn(e);
     try{sess=await ort.InferenceSession.create(onnx,{executionProviders:['wasm'],externalData:ext});be='WASM (CPU)';}
     catch(e2){throw new Error(e2.message+mb+(/out of bounds/i.test(e2.message)?' The .data file is smaller than the model expects: it is truncated, from a different export, or an LFS pointer. Re-export and re-upload both files together.':''));}}
-  badge('bModel','Model: ready','ok');badge('bBe','Inference: '+be,be==='WebGPU'?'ok':'');
+  badge('bModel','Model: ready','ok');badge('bBe','Inference: '+be,be==='WebGPU'?'ok':'');try{if(old&&old.release)Promise.resolve(old.release()).catch(()=>{});}catch(e){}
   $('solve').disabled=false;say('Model ready. Scramble the cube, then press <b>Solve</b>.');
 }
 // GitHub / Hugging Face page links -> direct, CORS-enabled file URLs.
@@ -288,28 +310,50 @@ async function loadFromUrl(){
     const onnx=await fetchBytes(mu,'Downloading model');
     let data;try{data=await fetchBytes(du,'Downloading weights');}catch(e){if(e.status!==404)throw e;}
     try{localStorage.setItem('modelUrl',input);}catch(e){}
-    await loadModel(onnx,data);
+    await loadModel(onnx,data);useCustom();
   }catch(e){
     badge('bModel','Model: failed','bad');
     say('Could not load from that link: '+e.message+(e instanceof TypeError?' (network or CORS problem; use a github.com or huggingface.co link).':''));
   }finally{$('mload').disabled=false;}
 }
+let curKey='',curName='',lastErr='';
+function setWidths(m){
+  $('bw').innerHTML=m.widths.map(([v,t])=>'<option value="'+v+'"'+(v===m.def?' selected':'')+'>'+t+'</option>').join('');
+  $('mhint').textContent=m.hint;
+}
+function useCustom(){curKey='custom';curName=CUSTOM.name;$('msel').value='custom';setWidths(CUSTOM);}
+async function loadPreset(key,quiet){
+  const m=MODELS[key];
+  stop();$('msel').disabled=true;$('msel').value=key;setWidths(m);badge('bModel','Model: downloading');
+  try{
+    const onnx=await fetchBytes(m.base+MODEL_URL,'Downloading '+m.name);
+    let data;try{data=await fetchBytes(m.base+DATA_URL,'Downloading weights');}catch(e){if(e.status!==404)throw e;}
+    await loadModel(onnx,data);
+    curKey=key;curName=m.name;badge('bModel','Model: '+m.name,'ok');
+    return true;
+  }catch(e){
+    lastErr=e.message;
+    if(sess){ // keep using the previous model
+      $('msel').value=curKey;setWidths(MODELS[curKey]||CUSTOM);
+      badge('bModel','Model: '+curName,'ok');$('solve').disabled=false;
+    }else badge('bModel','Model: failed','bad');
+    if(!quiet)say('Could not load '+m.name+': '+e.message+(e instanceof TypeError?' (network or CORS problem)':'')+'. You can also paste a link or upload the files below.');
+    return false;
+  }finally{$('msel').disabled=false;}
+}
 async function autoload(){
-  const q=new URLSearchParams(location.search).get('model')||REMOTE_MODEL;
+  const q=new URLSearchParams(location.search);
+  const custom=q.get('model')||REMOTE_MODEL;
   let saved='';try{saved=localStorage.getItem('modelUrl')||'';}catch(e){}
-  if(q){$('murl').value=q;return loadFromUrl();}
   if(saved)$('murl').value=saved;
-  let a,b,why='';
-  try{[a,b]=await Promise.all([fetch(MODEL_URL,{cache:'no-cache'}),fetch(DATA_URL,{cache:'no-cache'})]);if(!a.ok)why='HTTP '+a.status+' for '+a.url;}
-  catch(e){why='network error: '+e.message;}
-  if(why){
-    if(saved)return loadFromUrl();
-    badge('bModel','Model: not loaded','bad');
-    say('Could not load <b>'+MODEL_URL+'</b> from this page ('+why+'). File names are case-sensitive and the file must sit in the same folder as index.html. Or paste a link / upload the files below.');return;
-  }
-  const ob=new Uint8Array(await a.arrayBuffer());
-  try{await loadModel(ob,b.ok?new Uint8Array(await b.arrayBuffer()):undefined);}
-  catch(e){badge('bModel','Model: failed','bad');say('The model was found but could not be loaded: '+e.message+' [cube_model.onnx served: '+ob.length.toLocaleString()+' bytes'+(ob.length<100000?'; a single-file model should be about 19,500,000, so this is probably the old small version that needs the .data file':'')+']'+(b.ok?'':' Note: <b>'+DATA_URL+'</b> returned HTTP '+b.status+' at '+b.url+'.'));}
+  if(custom){$('murl').value=custom;return loadFromUrl();}
+  const want=MODELS[q.get('m')]?q.get('m'):DEFAULT_MODEL;
+  if(await loadPreset(want,true))return;
+  if(want!=='base4'&&await loadPreset('base4',true)){
+    say('Could not download the <b>'+MODELS[want].name+'</b> model, so the <b>4M original</b> is loaded instead. You can try again from the Model menu.');return;}
+  if(saved)return loadFromUrl();
+  badge('bModel','Model: not loaded','bad');
+  say('Could not load a model ('+lastErr+'). File names are case-sensitive. Or paste a link / upload the files below.');
 }
 
 /* ===== App state ===== */
@@ -356,12 +400,13 @@ $('scr').onclick=scramble;
 $('depth').onchange=()=>{$('depth').value=Math.max(1,Math.min(40,+$('depth').value||14));};
 let spdV=1;$('spd').oninput=()=>{spdV=+$('spd').value;$('spdv').textContent=spdV+'×';};
 $('mload').onclick=loadFromUrl;
+$('msel').onchange=()=>{if($('msel').value!=='custom')loadPreset($('msel').value);};
 $('murl').onkeydown=e=>{if(e.key==='Enter')loadFromUrl();};
 $('file').onchange=async e=>{
   const fs=[...e.target.files],m=fs.find(f=>f.name.endsWith('.onnx')),d=fs.find(f=>f.name.endsWith('.data'));
   if(!m){say('Select the <b>.onnx</b> file (and its <b>.onnx.data</b> file).');return;}
   say('Loading model…');
-  try{await loadModel(new Uint8Array(await m.arrayBuffer()),d?new Uint8Array(await d.arrayBuffer()):undefined);}
+  try{await loadModel(new Uint8Array(await m.arrayBuffer()),d?new Uint8Array(await d.arrayBuffer()):undefined);useCustom();}
   catch(err){badge('bModel','Model: failed','bad');say('Could not load the model: '+err.message);}
   e.target.value='';
 };
@@ -530,6 +575,7 @@ function frame(now){
   requestAnimationFrame(frame);
 }
 ui();
+setWidths(MODELS[DEFAULT_MODEL]);
 function start(){new ResizeObserver(()=>dirty=true).observe(cv);requestAnimationFrame(frame);autoload();}
 initGPU().then(()=>{badge('bRen','Display: WebGPU','ok');start();})
   .catch(e=>{
